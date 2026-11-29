@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Amigo invisible</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <p class="eyebrow">Amigo invisible 🎁</p>
+  <h1 id="title">Amigo invisible</h1>
+  <p class="muted">Apúntate con tu nombre y tu correo. Cuando estemos todos se hará el sorteo y te llegará un correo con la persona a la que te toca regalar.</p>
+  <div class="facts" id="facts"></div>
+
+  <section class="card" id="formCard">
+    <form id="form" novalidate>
+      <label for="name">Tu nombre</label>
+      <input id="name" name="name" autocomplete="name" maxlength="60" required>
+      <label for="email">Tu correo</label>
+      <input id="email" name="email" type="email" autocomplete="email" maxlength="120" required>
+      <div class="row"><button type="submit" id="submit">Apuntarme</button></div>
+      <div class="msg" id="msg" role="status"></div>
+    </form>
+  </section>
+
+  <section class="card done hidden" id="thanks">
+    <div class="big">🎉</div>
+    <h2>¡Ya estás dentro!</h2>
+    <p class="muted">Cuando se haga el sorteo te llegará un correo. Revisa también la carpeta de spam por si acaso.</p>
+  </section>
+
+  <section class="card done hidden" id="closed">
+    <div class="big">🔒</div>
+    <h2>El sorteo ya se ha hecho</h2>
+    <p class="muted">La inscripción está cerrada. Si te has apuntado, mira tu correo (y la carpeta de spam).</p>
+  </section>
+
+  <section class="card">
+    <h2 id="countTitle">Apuntados</h2>
+    <ul class="names" id="names"></ul>
+    <p class="muted" id="empty">Todavía no hay nadie. ¡Sé el primero!</p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+
+function addFact(label, value) {
+  const span = document.createElement('span');
+  const b = document.createElement('b');
+  span.textContent = label + ': ';
+  b.textContent = value;
+  span.append(b);
+  $('facts').append(span);
+}
+
+async function load() {
+  const r = await fetch('/api/info');
+  const info = await r.json();
+  const s = info.settings;
+  document.title = s.eventName;
+  $('title').textContent = s.eventName;
+  $('facts').replaceChildren();
+  if (s.budget) addFact('Presupuesto', s.budget);
+  if (s.date) addFact('Fecha', s.date);
+
+  $('names').replaceChildren(...info.names.map((n) => {
+    const li = document.createElement('li');
+    li.textContent = n;
+    return li;
+  }));
+  $('empty').classList.toggle('hidden', info.names.length > 0);
+  $('countTitle').textContent = `Apuntados (${info.names.length})`;
+
+  if (info.closed) {
+    $('formCard').classList.add('hidden');
+    $('thanks').classList.add('hidden');
+    $('closed').classList.remove('hidden');
+  }
+}
+
+$('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = $('msg');
+  msg.className = 'msg';
+  msg.textContent = '';
+  $('submit').disabled = true;
+  try {
+    const r = await fetch('/api/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: $('name').value, email: $('email').value }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || 'No se ha podido completar el registro.');
+    $('formCard').classList.add('hidden');
+    $('thanks').classList.remove('hidden');
+    load();
+  } catch (err) {
+    msg.className = 'msg err';
+    msg.textContent = err.message;
+  } finally {
+    $('submit').disabled = false;
+  }
+});
+
+load().catch(() => {});
+setInterval(() => load().catch(() => {}), 15000);
+</script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+# Despliegue en Render con un clic ("Blueprint"). Crea la web y una base de datos gratuita.
+services:
+  - type: web
+    name: amigo-invisible
+    runtime: node
+    rootDir: amigo-invisible
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: amigo-invisible-db
+          property: connectionString
+      - key: ADMIN_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: MAIL_FROM_NAME
+        value: Amigo invisible
+databases:
+  - name: amigo-invisible-db
+    plan: free

@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Administrar amigo invisible</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="wide">
+  <p class="eyebrow">Panel del organizador</p>
+  <h1>Administrar el sorteo</h1>
+
+  <!-- Acceso -->
+  <section class="card" id="login">
+    <form id="loginForm">
+      <label for="key">Clave de administración</label>
+      <input id="key" type="password" autocomplete="current-password" required>
+      <div class="row"><button type="submit">Entrar</button></div>
+      <div class="msg" id="loginMsg" role="status"></div>
+    </form>
+  </section>
+
+  <div id="panel" class="hidden">
+    <section class="card">
+      <h2>Enlace para invitar</h2>
+      <p class="muted">Pásalo por WhatsApp o donde quieras. Cada persona se apunta con su nombre y correo.</p>
+      <div class="copy">
+        <input id="link" readonly>
+        <button type="button" class="ghost" id="copyBtn">Copiar</button>
+      </div>
+      <p class="muted" id="warnings" style="margin-top:12px"></p>
+    </section>
+
+    <section class="card">
+      <h2>Detalles del evento</h2>
+      <form id="settingsForm">
+        <label for="eventName">Nombre del evento</label>
+        <input id="eventName" maxlength="80" placeholder="Amigo invisible de Navidad">
+        <label for="budget">Presupuesto</label>
+        <input id="budget" maxlength="60" placeholder="20 €">
+        <label for="date">Fecha del intercambio</label>
+        <input id="date" maxlength="80" placeholder="Cena del 24 de diciembre">
+        <label for="message">Mensaje extra para el correo (opcional)</label>
+        <textarea id="message" maxlength="1000" placeholder="Nos vemos en casa de la abuela a las 21:00"></textarea>
+        <div class="row"><button type="submit">Guardar</button></div>
+        <div class="msg" id="settingsMsg" role="status"></div>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2 id="pTitle">Participantes</h2>
+      <p class="muted" id="pEmpty">Todavía no se ha apuntado nadie.</p>
+      <table id="pTable" class="hidden">
+        <thead><tr><th>Nombre</th><th>Correo</th><th id="colStatus">Correo enviado</th><th></th></tr></thead>
+        <tbody id="pBody"></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Probar el correo</h2>
+      <p class="muted">Antes del sorteo, envíate un correo de prueba para comprobar que llega bien (y no a spam).</p>
+      <form id="testForm" class="copy">
+        <input id="testTo" type="email" placeholder="tu@correo.com" required>
+        <button type="submit" class="ghost">Enviar prueba</button>
+      </form>
+      <div class="msg" id="testMsg" role="status"></div>
+    </section>
+
+    <section class="card" id="drawCard">
+      <h2>Hacer el sorteo</h2>
+      <p class="muted">Cuando estéis todos, pulsa el botón. Se cerrará la inscripción y cada persona recibirá un correo con a quién le toca regalar. Nadie se tocará a sí mismo y nadie se repetirá. <b>Tú tampoco verás las parejas</b>, así que puedes jugar.</p>
+      <div class="row"><button type="button" id="drawBtn">Hacer sorteo y enviar correos</button></div>
+      <div class="msg" id="drawMsg" role="status"></div>
+    </section>
+
+    <section class="card hidden" id="doneCard">
+      <h2>Sorteo hecho ✅</h2>
+      <p class="muted" id="doneText"></p>
+      <p class="muted">Si alguien no recibe su correo, usa «Reenviar» en su fila: le llegará otra vez su amigo invisible (el mismo), sin que tú lo veas.</p>
+      <div class="row">
+        <button type="button" class="ghost" id="redoBtn">Repetir el sorteo</button>
+        <button type="button" class="ghost" id="wipeBtn">Empezar de cero</button>
+      </div>
+      <div class="msg" id="doneMsg" role="status"></div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let KEY = sessionStorage.getItem('adminKey') || '';
+let state = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', 'x-admin-key': KEY, ...(opts.headers || {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error(data.error || 'Algo ha fallado.');
+    err.status = r.status;
+    throw err;
+  }
+  return data;
+}
+function say(id, text, ok) {
+  $(id).className = 'msg ' + (ok ? 'ok' : 'err');
+  $(id).textContent = text;
+}
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  KEY = $('key').value;
+  try {
+    await api('/api/admin/login', { method: 'POST' });
+    sessionStorage.setItem('adminKey', KEY);
+    await refresh();
+  } catch (err) {
+    say('loginMsg', err.message, false);
+  }
+});
+
+async function refresh() {
+  state = await api('/api/admin/state');
+  $('login').classList.add('hidden');
+  $('panel').classList.remove('hidden');
+  $('link').value = location.origin + '/';
+
+  const s = state.settings;
+  for (const k of ['eventName', 'budget', 'date', 'message']) {
+    if (document.activeElement !== $(k)) $(k).value = s[k] || '';
+  }
+
+  const warn = [];
+  if (!state.mailProvider) warn.push('⚠️ No hay servicio de correo configurado: el sorteo no se podrá hacer hasta que lo configures.');
+  if (state.mailProvider === 'console') warn.push('ℹ️ Modo de prueba: los correos solo se muestran en la consola del servidor.');
+  if (state.storage === 'archivo') warn.push('ℹ️ Los datos se guardan en un archivo local. En Render usa la base de datos (ver README) para no perderlos.');
+  $('warnings').textContent = warn.join(' ');
+
+  const ps = state.participants;
+  const drawn = !!state.draw;
+  $('pTitle').textContent = `Participantes (${ps.length})`;
+  $('pEmpty').classList.toggle('hidden', ps.length > 0);
+  $('pTable').classList.toggle('hidden', ps.length === 0);
+  $('colStatus').classList.toggle('hidden', !drawn);
+  $('pBody').replaceChildren(...ps.map((p) => row(p, drawn)));
+
+  $('drawCard').classList.toggle('hidden', drawn);
+  $('doneCard').classList.toggle('hidden', !drawn);
+  $('drawBtn').disabled = ps.length < 3;
+  if (!drawn && ps.length < 3) say('drawMsg', 'Hacen falta al menos 3 participantes.', false);
+  else if (!drawn) $('drawMsg').textContent = '';
+  if (drawn) {
+    const sent = ps.filter((p) => p.email_status && p.email_status.status === 'sent').length;
+    $('doneText').textContent =
+      `Hecho el ${new Date(state.draw.doneAt).toLocaleString('es-ES')}. Correos enviados: ${sent} de ${ps.length}.`;
+  }
+}
+
+function row(p, drawn) {
+  const tr = document.createElement('tr');
+  const name = document.createElement('td');
+  name.textContent = p.name;
+  const email = document.createElement('td');
+  email.className = 'email';
+  email.textContent = p.email;
+  tr.append(name, email);
+
+  const status = document.createElement('td');
+  if (drawn) {
+    const tag = document.createElement('span');
+    const ok = p.email_status && p.email_status.status === 'sent';
+    tag.className = 'tag ' + (ok ? 'ok' : 'err');
+    tag.textContent = ok ? 'Enviado' : 'Error';
+    if (!ok && p.email_status) tag.title = p.email_status.error || '';
+    status.append(tag);
+  } else status.className = 'hidden';
+  tr.append(status);
+
+  const actions = document.createElement('td');
+  const btn = document.createElement('button');
+  btn.className = 'ghost small';
+  if (drawn) {
+    btn.textContent = 'Reenviar';
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const r = await api('/api/admin/resend/' + p.id, { method: 'POST' });
+        if (r.status !== 'sent') alert('No se pudo enviar: ' + (r.error || ''));
+      } catch (err) { alert(err.message); }
+      refresh();
+    };
+  } else {
+    btn.textContent = 'Quitar';
+    btn.onclick = async () => {
+      if (!confirm(`¿Quitar a ${p.name} del sorteo?`)) return;
+      try { await api('/api/admin/participants/' + p.id, { method: 'DELETE' }); } catch (err) { alert(err.message); }
+      refresh();
+    };
+  }
+  actions.append(btn);
+  tr.append(actions);
+  return tr;
+}
+
+$('copyBtn').onclick = async () => {
+  try { await navigator.clipboard.writeText($('link').value); $('copyBtn').textContent = '¡Copiado!'; }
+  catch { $('link').select(); }
+  setTimeout(() => ($('copyBtn').textContent = 'Copiar'), 1500);
+};
+
+$('settingsForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/admin/settings', {
+      method: 'PUT',
+      body: { eventName: $('eventName').value, budget: $('budget').value, date: $('date').value, message: $('message').value },
+    });
+    say('settingsMsg', 'Guardado.', true);
+    refresh();
+  } catch (err) { say('settingsMsg', err.message, false); }
+});
+
+$('testForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  say('testMsg', 'Enviando…', true);
+  try {
+    await api('/api/admin/test-email', { method: 'POST', body: { to: $('testTo').value } });
+    say('testMsg', 'Enviado. Revisa tu bandeja de entrada (y spam).', true);
+  } catch (err) { say('testMsg', err.message, false); }
+});
+
+$('drawBtn').onclick = async () => {
+  const n = state.participants.length;
+  if (!confirm(`Se hará el sorteo entre ${n} personas y se enviarán los correos. La inscripción se cerrará. ¿Seguimos?`)) return;
+  $('drawBtn').disabled = true;
+  say('drawMsg', 'Sorteando y enviando correos…', true);
+  try {
+    const r = await api('/api/admin/draw', { method: 'POST' });
+    alert(r.errors ? `Sorteo hecho. ${r.sent} correos enviados y ${r.errors} con error (puedes reenviarlos).` : `¡Sorteo hecho! ${r.sent} correos enviados.`);
+  } catch (err) { say('drawMsg', err.message, false); }
+  refresh();
+};
+
+$('redoBtn').onclick = async () => {
+  if (!confirm('Se borrará el sorteo actual y la inscripción se volverá a abrir. Los correos ya enviados dejarán de valer, así que avisa a todos. ¿Seguro?')) return;
+  try { await api('/api/admin/reset', { method: 'POST', body: { mode: 'draw' } }); } catch (err) { say('doneMsg', err.message, false); }
+  refresh();
+};
+$('wipeBtn').onclick = async () => {
+  if (!confirm('Se borrarán el sorteo y TODOS los participantes. No se puede deshacer. ¿Seguro?')) return;
+  try { await api('/api/admin/reset', { method: 'POST', body: { mode: 'all' } }); } catch (err) { say('doneMsg', err.message, false); }
+  refresh();
+};
+
+if (KEY) refresh().catch(() => { sessionStorage.removeItem('adminKey'); KEY = ''; });
+</script>
+</body>
+</html>
